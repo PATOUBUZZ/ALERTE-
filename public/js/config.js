@@ -6,13 +6,13 @@
 
 export const CONFIG = {
   // Google Cloud Console > Identifiants > ID client OAuth (type "Application Web")
-  GOOGLE_CLIENT_ID: "67641581687-sjv9h2aajhr6540rtto5m4mqq682qrec.apps.googleusercontent.com",
+  GOOGLE_CLIENT_ID: "xxxxxxxx.apps.googleusercontent.com",
 
   // npx web-push generate-vapid-keys  →  "Public Key"
-  VAPID_PUBLIC_KEY: "BJPDfTKFC85SKPxePIuOrGqQAXGuoYnvOpWXTDILH0tFRkCL1b-ebMUB-Rxtm4AEEL2YfslliM1yP-hIQO85dCU",
+  VAPID_PUBLIC_KEY: "VOTRE_CLE_VAPID_PUBLIQUE",
 
   // Nom du bot créé avec @BotFather (sans @)
-  TELEGRAM_BOT_USERNAME: "NyaMarket_bot",
+  TELEGRAM_BOT_USERNAME: "MonAlerteBot",
 
   APP_NAME: "Market Alerts",
 };

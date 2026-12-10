@@ -1,0 +1,241 @@
+/* =====================================================================
+   backtests.js — Onglet "Backtests" de la console admin.
+
+   1. Choisir une stratégie (ses paramètres sont recopiés et modifiables :
+      on peut tester d'autres réglages SANS toucher à la stratégie active).
+   2. Lancer : le moteur Python télécharge l'historique, rejoue la
+      stratégie bougie par bougie et simule les trades (≈ 20 s à 1 min).
+   3. Lire les résultats : statistiques, courbe de capital, liste des trades,
+      et comparaison réglage / vérification si le découpage est activé.
+   ===================================================================== */
+
+import { del, get, post } from "./api.js";
+import { esc, fmtDate, toast, withBusy } from "./ui.js";
+import { DEFAULT_PARAMS } from "./strategyDefaults.js";
+
+const STATUS = {
+  pending: ["En attente du moteur", "warn"],
+  running: ["En cours…", "warn"],
+  done: ["Terminé", "ok"],
+  error: ["Erreur", "err"],
+};
+
+let pollTimer = null;
+
+const num = (v, d = 2) => (v === null || v === undefined ? "—" : Number(v).toLocaleString("fr-FR", { maximumFractionDigits: d }));
+const signed = (v, d = 2, unit = "") => (v === null || v === undefined ? "—" : `${v > 0 ? "+" : ""}${num(v, d)}${unit}`);
+const tone = (v) => (v > 0 ? "var(--buy)" : v < 0 ? "var(--sell)" : "inherit");
+
+// ---------------------------------------------------------------------
+// Courbe de capital en SVG (aucune bibliothèque nécessaire)
+// ---------------------------------------------------------------------
+function equityChart(points, initial, splitTime) {
+  if (!points?.length || points.length < 2) return '<div class="empty">Pas assez de trades pour tracer la courbe.</div>';
+  const W = 640, H = 220, P = 30;
+  const values = points.map((p) => p.v);
+  const min = Math.min(...values, initial), max = Math.max(...values, initial);
+  const span = max - min || 1;
+  const x = (i) => P + (i / (points.length - 1)) * (W - P * 2);
+  const y = (v) => H - P - ((v - min) / span) * (H - P * 2);
+  const line = points.map((p, i) => `${x(i).toFixed(1)},${y(p.v).toFixed(1)}`).join(" ");
+  const last = values[values.length - 1];
+  const color = last >= initial ? "var(--buy)" : "var(--sell)";
+  let split = "";
+  if (splitTime) {
+    const k = points.findIndex((p) => p.t >= splitTime);
+    if (k > 0) {
+      split = `<line x1="${x(k)}" x2="${x(k)}" y1="${P / 2}" y2="${H - P}" stroke="var(--warn)" stroke-dasharray="4 4"/>
+        <text x="${x(k) + 4}" y="${P / 2 + 10}" fill="var(--warn)" font-size="11">vérification →</text>`;
+    }
+  }
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Courbe de capital">
+    <line x1="${P}" x2="${W - P}" y1="${y(initial)}" y2="${y(initial)}" stroke="var(--border)" stroke-dasharray="3 3"/>
+    <text x="${P}" y="${y(initial) - 4}" fill="var(--muted)" font-size="11">capital de départ ${num(initial, 0)}</text>
+    ${split}
+    <polyline points="${line}" fill="none" stroke="${color}" stroke-width="2"/>
+    <text x="${W - P}" y="${y(last) - 6}" fill="${color}" font-size="12" text-anchor="end">${num(last, 0)}</text>
+  </svg>`;
+}
+
+function statCards(s) {
+  const card = (label, value, color = "inherit") =>
+    `<div class="stat"><small>${label}</small><b style="color:${color}">${value}</b></div>`;
+  return `<div class="stats">
+    ${card("Trades", s.trades ?? 0)}
+    ${card("Taux de réussite", `${num(s.win_rate, 1)} %`)}
+    ${card("Profit factor", num(s.profit_factor), s.profit_factor >= 1 ? "var(--buy)" : "var(--sell)")}
+    ${card("Gain moyen", signed(s.avg_r, 2, " R"), tone(s.avg_r))}
+    ${card("Rendement", signed(s.return_pct, 1, " %"), tone(s.return_pct))}
+    ${card("Perte max. (drawdown)", `${num(s.max_drawdown_pct, 1)} %`, "var(--sell)")}
+    ${card("Pertes consécutives max.", s.max_consecutive_losses ?? 0)}
+    ${card("Durée moy. (bougies)", num(s.avg_bars_held, 1))}
+  </div>`;
+}
+
+function splitTable(st) {
+  if (!st.in_sample) return "";
+  const row = (label, s) => `<tr><td>${label}</td><td class="num">${s.trades ?? 0}</td>
+    <td class="num">${num(s.win_rate, 1)} %</td><td class="num">${num(s.profit_factor)}</td>
+    <td class="num" style="color:${tone(s.avg_r)}">${signed(s.avg_r, 2, " R")}</td>
+    <td class="num">${num(s.max_drawdown_pct, 1)} %</td></tr>`;
+  const ins = st.in_sample, oos = st.out_of_sample;
+  const warning = ins.trades && oos.trades && ins.avg_r > 0 && oos.avg_r <= 0
+    ? '<p style="color:var(--warn)">⚠️ Positif sur la partie réglage mais pas sur la vérification : réglages probablement sur-optimisés.</p>'
+    : "";
+  return `<h3 style="margin-top:1rem">Réglage / vérification</h3>
+    <div class="table-wrap"><table><tr><th>Partie</th><th>Trades</th><th>Réussite</th><th>PF</th><th>Moyenne</th><th>Drawdown</th></tr>
+    ${row("Réglage (début)", ins)}${row("Vérification (fin)", oos)}</table></div>${warning}`;
+}
+
+function tradesTable(trades) {
+  if (!trades?.length) return '<div class="empty">Aucun trade sur la période.</div>';
+  const label = { tp: "Objectif", sl: "Stop", end: "Ouvert (fin)" };
+  const rows = trades.slice(-100).reverse().map((t) => `<tr>
+    <td>${fmtDate(t.entry_time)}</td>
+    <td><span class="badge ${t.direction}">${t.direction === "buy" ? "ACHAT" : "VENTE"}</span></td>
+    <td class="num">${t.entry}</td><td class="num">${t.stop}</td><td class="num">${t.target}</td>
+    <td>${label[t.result] || t.result}</td>
+    <td class="num" style="color:${tone(t.r)}">${signed(t.r, 2, " R")}</td></tr>`).join("");
+  const title = trades.length > 100 ? `Trades (100 derniers sur ${trades.length})` : `Trades (${trades.length})`;
+  return `<h3 style="margin-top:1rem">${title}</h3>
+    <div class="table-wrap"><table><tr><th>Entrée</th><th>Sens</th><th>Prix</th><th>Stop</th><th>Objectif</th>
+    <th>Sortie</th><th>Résultat</th></tr>${rows}</table></div>`;
+}
+
+// ---------------------------------------------------------------------
+// Détail d'un backtest (avec actualisation automatique tant qu'il tourne)
+// ---------------------------------------------------------------------
+async function showDetail(box, id, onDeleted) {
+  clearTimeout(pollTimer);
+  const { backtest: b } = await get(`/admin/backtests/${id}`);
+  const [label, cls] = STATUS[b.status];
+  const s = b.stats || {};
+
+  box.innerHTML = `<div class="card">
+    <div class="row"><h2>${esc(b.label || b.strategy_name)}</h2><span class="spacer"></span>
+      <span class="badge ${cls}">${label}</span></div>
+    <p class="muted">${esc(b.symbol)} · ${esc(b.timeframe)} · ${esc(b.type)} · ${b.bars} bougies demandées ·
+      risque ${num(b.risk_percent)} % par trade · spread ${num(b.spread, 6)}
+      ${s.period_start ? `<br>Période : ${fmtDate(s.period_start)} → ${fmtDate(s.period_end)}` : ""}</p>
+    ${b.status === "error" ? `<p style="color:var(--sell)">${esc(b.error)}</p>` : ""}
+    ${b.status === "pending" || b.status === "running"
+      ? `<div class="empty">Le moteur traite la demande… (actualisation automatique)<br>
+         <small>Le moteur doit être en marche. Compte 20 s à 1 min.</small></div>`
+      : ""}
+    ${b.status === "done" ? `
+      ${statCards(s)}
+      <h3 style="margin-top:1rem">Courbe de capital</h3>
+      ${equityChart(b.equity, Number(b.initial_capital), s.split_time)}
+      ${splitTable(s)}
+      ${tradesTable(b.trades)}
+      <details style="margin-top:1rem"><summary class="muted">Paramètres testés</summary>
+        <pre class="mono" style="white-space:pre-wrap">${esc(JSON.stringify(b.params, null, 2))}</pre></details>
+      <p class="muted" style="margin-top:1rem">Hypothèses : entrée à l'ouverture de la bougie suivant le signal,
+        stop compté en premier si stop et objectif sont touchés dans la même bougie, une position à la fois,
+        spread déduit. Les performances passées ne garantissent pas les résultats futurs.</p>` : ""}
+    <div class="row" style="margin-top:1rem">
+      <button class="btn btn-danger btn-sm" id="bt-delete">Supprimer ce backtest</button></div>
+  </div>`;
+
+  box.querySelector("#bt-delete").addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
+    if (!confirm("Supprimer ce backtest ?")) return;
+    clearTimeout(pollTimer);
+    await del(`/admin/backtests/${id}`);
+    box.innerHTML = "";
+    onDeleted?.();
+  }));
+
+  if (b.status === "pending" || b.status === "running") {
+    pollTimer = setTimeout(() => {
+      if (box.isConnected && !box.closest("[hidden]")) showDetail(box, id, onDeleted).catch(() => {});
+    }, 4000);
+  }
+}
+
+// ---------------------------------------------------------------------
+// Onglet complet
+// ---------------------------------------------------------------------
+export async function renderBacktests(el) {
+  clearTimeout(pollTimer);
+  const [{ strategies }, { backtests }] = await Promise.all([get("/admin/strategies"), get("/admin/backtests")]);
+
+  el.innerHTML = `
+    <div class="card">
+      <h2>Nouveau backtest</h2>
+      ${strategies.length ? `
+      <form id="bt-form" class="grid">
+        <div class="grid grid-2">
+          <div><label>Stratégie</label><select name="strategy_id">${strategies.map((s) =>
+            `<option value="${s.id}">${esc(s.name)} — ${esc(s.symbol)} ${esc(s.timeframe)}</option>`).join("")}</select></div>
+          <div><label>Libellé (facultatif)</label><input name="label" maxlength="80" placeholder="ex. EMA 9/21 au lieu de 20/50"></div>
+          <div><label>Nombre de bougies (300 à 5000)</label><input name="bars" type="number" min="300" max="5000" value="5000"></div>
+          <div><label>Spread (en prix, ex. 0.00012 = 1,2 pip EUR/USD)</label><input name="spread" type="number" step="any" min="0" value="0"></div>
+          <div><label>Risque par trade (%)</label><input name="risk_percent" type="number" step="0.1" min="0.1" max="10" value="1"></div>
+          <div><label>Capital de départ</label><input name="initial_capital" type="number" min="1" value="10000"></div>
+          <div><label>Découpage réglage / vérification</label><select name="split_ratio">
+            <option value="0">Aucun</option><option value="0.7" selected>70 % / 30 %</option><option value="0.8">80 % / 20 %</option></select></div>
+        </div>
+        <div><label>Paramètres testés (JSON) — modifiables sans changer la stratégie</label><textarea name="params"></textarea></div>
+        <div class="row"><button class="btn btn-primary" type="submit">Lancer le backtest</button>
+          <small class="muted">Coût : 1 crédit Twelve Data. Le moteur doit être en marche.</small></div>
+      </form>` : '<div class="empty">Crée d\'abord une stratégie dans l\'onglet Stratégies.</div>'}
+    </div>
+    <div id="bt-detail"></div>
+    <div class="card">
+      <h2>Historique des backtests</h2>
+      ${backtests.length ? `<div class="table-wrap"><table id="bt-list">
+        <tr><th>Date</th><th>Test</th><th>Statut</th><th>Trades</th><th>Réussite</th><th>PF</th><th>Rendement</th><th>Drawdown</th></tr>
+        ${backtests.map((b) => {
+          const s = b.stats || {};
+          const [label, cls] = STATUS[b.status];
+          return `<tr data-id="${b.id}" style="cursor:pointer">
+            <td>${fmtDate(b.created_at)}</td>
+            <td><b>${esc(b.label || b.strategy_name)}</b><br><small>${esc(b.symbol)} ${esc(b.timeframe)}</small></td>
+            <td><span class="badge ${cls}">${label}</span></td>
+            <td class="num">${s.trades ?? "—"}</td><td class="num">${s.win_rate !== undefined ? num(s.win_rate, 1) + " %" : "—"}</td>
+            <td class="num">${num(s.profit_factor)}</td>
+            <td class="num" style="color:${tone(s.return_pct)}">${signed(s.return_pct, 1, " %")}</td>
+            <td class="num">${s.max_drawdown_pct !== undefined ? num(s.max_drawdown_pct, 1) + " %" : "—"}</td></tr>`;
+        }).join("")}
+      </table></div>` : '<div class="empty">Aucun backtest pour le moment.</div>'}
+    </div>`;
+
+  const detail = el.querySelector("#bt-detail");
+  const refreshList = () => renderBacktests(el).catch((err) => toast(err.message, "err"));
+
+  el.querySelector("#bt-list")?.addEventListener("click", (e) => {
+    const id = e.target.closest("tr[data-id]")?.dataset.id;
+    if (id) showDetail(detail, id, refreshList).then(() => detail.scrollIntoView({ behavior: "smooth" })).catch((err) => toast(err.message, "err"));
+  });
+
+  const form = el.querySelector("#bt-form");
+  if (!form) return;
+  const f = (n) => form.elements.namedItem(n);
+  const fillParams = () => {
+    const s = strategies.find((x) => x.id === f("strategy_id").value);
+    f("params").value = JSON.stringify({ ...(DEFAULT_PARAMS[s.type] || {}), ...(s.params || {}) }, null, 2);
+  };
+  fillParams();
+  f("strategy_id").addEventListener("change", fillParams);
+
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    withBusy(e.submitter, async () => {
+      let params;
+      try { params = JSON.parse(f("params").value); } catch { throw new Error("JSON des paramètres invalide"); }
+      const { id } = await post("/admin/backtests", {
+        strategy_id: f("strategy_id").value,
+        label: f("label").value.trim() || null,
+        bars: Number(f("bars").value),
+        spread: Number(f("spread").value),
+        risk_percent: Number(f("risk_percent").value),
+        initial_capital: Number(f("initial_capital").value),
+        split_ratio: Number(f("split_ratio").value),
+        params,
+      });
+      toast("Backtest lancé : résultat dans 20 s à 1 min", "ok");
+      await showDetail(detail, id, refreshList);
+      detail.scrollIntoView({ behavior: "smooth" });
+    });
+  });
+}

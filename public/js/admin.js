@@ -11,21 +11,9 @@ import { signOut } from "./auth.js";
 import { requireAdmin } from "./guard.js";
 import { del, get, patch, post } from "./api.js";
 import { esc, fmtDate, setupTabs, toast, withBusy, KEY_STATUS } from "./ui.js";
+import { renderBacktests } from "./backtests.js";
+import { DEFAULT_PARAMS } from "./strategyDefaults.js";
 
-// Valeurs par défaut identiques à engine/strategies/*.py
-const DEFAULT_PARAMS = {
-  confluence: {
-    ma_type: "ema", ma_fast: 20, ma_slow: 50,
-    rsi_period: 14, rsi_buy_min: 50, rsi_buy_max: 70, rsi_sell_min: 30, rsi_sell_max: 50,
-    atr_period: 14, atr_ma_period: 50, atr_min_ratio: 1.0,
-    sl_atr_mult: 1.5, tp_atr_mult: 3.0, cooldown_bars: 5,
-  },
-  divergence: {
-    rsi_period: 14, pivot_left: 5, pivot_right: 3, min_bars_between: 5, max_bars_between: 60,
-    sr_lookback: 200, sr_min_touches: 2, zone_atr_mult: 0.5, atr_period: 14,
-    require_zone: true, include_hidden: false, sl_atr_mult: 1.0, tp_atr_mult: 2.5,
-  },
-};
 const TIMEFRAMES = ["1min", "5min", "15min", "30min", "1h", "4h", "1day"];
 
 let ME = null;
@@ -303,7 +291,7 @@ async function renderLog(el) {
 // ---------------------------------------------------------------------
 const RENDERERS = {
   tableau: renderDashboard, utilisateurs: renderUsers, strategies: renderStrategies,
-  symboles: renderSymbols, signaux: renderSignals, journal: renderLog,
+  symboles: renderSymbols, backtests: renderBacktests, signaux: renderSignals, journal: renderLog,
 };
 
 async function main() {

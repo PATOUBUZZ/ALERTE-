@@ -37,6 +37,7 @@ const ROUTES = [
   ["/api/admin/symbols/:id", "admin/symbols/[id].js"], ["/api/admin/signals", "admin/signals.js"],
   ["/api/admin/log", "admin/log.js"], ["/api/engine/version", "engine/version.js"],
   ["/api/engine/heartbeat", "engine/heartbeat.js"],
+  ["/api/admin/backtests", "admin/backtests/index.js"], ["/api/admin/backtests/:id", "admin/backtests/[id].js"],
 ];
 const FN = new URL("../functions/api/", import.meta.url);
 const rootMw = await import(new URL("_middleware.js", FN));
@@ -113,6 +114,12 @@ before(async () => {
     await pool.query(readFileSync(new URL(`../../database/migrations/${f}`, import.meta.url), "utf8"));
   }
   await pool.query(readFileSync(new URL("../../database/seed.sql", import.meta.url), "utf8"));
+  // 004 donne des droits aux rôles app_api / app_engine : on les crée s'ils manquent
+  await pool.query(`do $$ begin
+    if not exists (select 1 from pg_roles where rolname = 'app_api') then create role app_api; end if;
+    if not exists (select 1 from pg_roles where rolname = 'app_engine') then create role app_engine; end if;
+  end $$;`);
+  await pool.query(readFileSync(new URL("../../database/migrations/004_backtests.sql", import.meta.url), "utf8"));
   resetJwksCache();
   env = {
     __sql: { query: async (t, p = []) => (await pool.query(t, p)).rows },
@@ -275,6 +282,38 @@ test("routes du moteur : jeton obligatoire, KV seulement", async () => {
   assert.equal(v.body.version, kv.get("config_version"));
   assert.equal((await call(env, "POST", "/api/engine/heartbeat", { headers: auth, body: { alerts: 3 } })).status, 200);
   assert.equal(JSON.parse(kv.get("engine_heartbeat")).alerts, 3);
+});
+
+test("backtests : lancement, copie des réglages, droits, limite", async () => {
+  const a = env.adminCookie;
+  const { body: { strategies } } = await call(env, "GET", "/api/admin/strategies", { cookie: a });
+  const st = strategies.find((x) => x.type === "confluence");
+
+  assert.equal((await call(env, "POST", "/api/admin/backtests", { cookie: env.userCookie, body: { strategy_id: st.id } })).status, 403);
+  assert.equal((await call(env, "POST", "/api/admin/backtests", { cookie: a, body: { strategy_id: st.id, split_ratio: 0.3 } })).status, 400);
+  assert.equal((await call(env, "POST", "/api/admin/backtests", { cookie: a, body: { strategy_id: st.id, bars: 100 } })).status, 400);
+
+  kv.delete("config_version");
+  const res = await call(env, "POST", "/api/admin/backtests", { cookie: a, body: {
+    strategy_id: st.id, label: "EMA 9/21", params: { ma_fast: 9, ma_slow: 21 }, bars: 3000, spread: 0.0001, split_ratio: 0.7 } });
+  assert.equal(res.status, 201);
+  assert.ok(kv.get("config_version"), "le moteur doit être prévenu");
+
+  const { body: { backtest } } = await call(env, "GET", `/api/admin/backtests/${res.body.id}`, { cookie: a });
+  assert.equal(backtest.status, "pending");
+  assert.equal(backtest.symbol, "EUR/USD");
+  assert.deepEqual(backtest.params, { ma_fast: 9, ma_slow: 21 });           // réglages testés copiés
+  const { rows: [orig] } = await pool.query("select params from strategies where id = $1", [st.id]);
+  assert.equal(orig.params.ma_fast, 20);                                      // stratégie NON modifiée
+
+  await call(env, "POST", "/api/admin/backtests", { cookie: a, body: { strategy_id: st.id } });
+  await call(env, "POST", "/api/admin/backtests", { cookie: a, body: { strategy_id: st.id } });
+  assert.equal((await call(env, "POST", "/api/admin/backtests", { cookie: a, body: { strategy_id: st.id } })).status, 429);
+
+  const list = await call(env, "GET", "/api/admin/backtests", { cookie: a });
+  assert.equal(list.body.backtests.length, 3);
+  assert.ok(!("trades" in list.body.backtests[0]));                           // liste légère
+  assert.equal((await call(env, "DELETE", `/api/admin/backtests/${res.body.id}`, { cookie: a })).status, 200);
 });
 
 test("déconnexion", async () => {
