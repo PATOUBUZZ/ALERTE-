@@ -9,7 +9,7 @@ export const CONFIG = {
   GOOGLE_CLIENT_ID: "67641581687-sjv9h2aajhr6540rtto5m4mqq682qrec.apps.googleusercontent.com",
 
   // npx web-push generate-vapid-keys  →  "Public Key"
-  VAPID_PUBLIC_KEY: "BJPDfTKFC85SKPxePIuOrGqQAXGuoYnvOpWXTDILH0tFRkCL1b-ebMUB-Rxtm4AEEL2YfslliM1yP-hIQO85dCU",
+  VAPID_PUBLIC_KEY: "BN4goek4tgbKKEALVvRd5XFR1kKAi4_IHoykB9_KChaa3dm5_h-ImwWXQyej1Ui-82sO-IGgbLYTSOCS_Z-EkgwiM1yP-hIQO85dCU",
 
   // Nom du bot créé avec @BotFather (sans @)
   TELEGRAM_BOT_USERNAME: "NyaMarket_bot",
