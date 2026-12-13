@@ -104,6 +104,54 @@ function tradesTable(trades) {
 }
 
 // ---------------------------------------------------------------------
+// Export des résultats (tout se fait dans le navigateur)
+// ---------------------------------------------------------------------
+function slug(b) {
+  return `backtest_${(b.symbol || "").replace(/[^A-Za-z0-9]+/g, "")}_${b.timeframe}_${(b.created_at || "").slice(0, 10)}`;
+}
+
+function download(filename, content, type) {
+  const blob = new Blob([content], { type });
+  const url = URL.createObjectURL(blob);
+  const a = Object.assign(document.createElement("a"), { href: url, download: filename });
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** Résumé texte : idéal pour copier-coller dans une discussion. */
+function summaryText(b) {
+  const s = b.stats || {};
+  const line = (label, st) => st && st.trades !== undefined
+    ? `${label} : ${st.trades} trades | réussite ${st.win_rate ?? "—"} % | PF ${st.profit_factor ?? "—"} | ` +
+      `moyenne ${st.avg_r ?? "—"} R | rendement ${st.return_pct ?? "—"} % | drawdown ${st.max_drawdown_pct ?? "—"} % | ` +
+      `pertes consécutives max ${st.max_consecutive_losses ?? "—"}`
+    : `${label} : aucun trade`;
+  return [
+    `BACKTEST — ${b.label || b.strategy_name}`,
+    `Actif : ${b.symbol} ${b.timeframe} | type : ${b.type}`,
+    `Période : ${s.period_start || "?"} → ${s.period_end || "?"} | ${s.bars ?? "?"} bougies obtenues / ${b.bars} demandées`,
+    `Réglages : spread ${b.spread} | risque ${b.risk_percent} % | capital ${b.initial_capital} | découpage ${Number(b.split_ratio) ? b.split_ratio : "aucun"}`,
+    `Paramètres : ${JSON.stringify(b.params)}`,
+    "",
+    line("Global", s),
+    s.in_sample ? line("Réglage (début)", s.in_sample) : "",
+    s.out_of_sample ? line("Vérification (fin)", s.out_of_sample) : "",
+    `Achats ${s.buys ?? 0} | ventes ${s.sells ?? 0} | sorties sur croisement ${s.exits_cross ?? 0} | durée moyenne ${s.avg_bars_held ?? "—"} bougies`,
+  ].filter((x) => x !== "").join("\n");
+}
+
+/** Trades en CSV compatible Excel français (séparateur ; et virgule décimale). */
+function tradesCsv(trades) {
+  const fr = (v) => (v === null || v === undefined ? "" : String(v).replace(".", ","));
+  const cols = ["signal_time", "entry_time", "direction", "entry", "stop", "target", "exit_time", "exit", "result", "r", "bars_held"];
+  const head = ["Signal", "Entrée (heure)", "Sens", "Prix d'entrée", "Stop", "Objectif", "Sortie (heure)", "Prix de sortie", "Résultat", "R", "Bougies"];
+  const rows = (trades || []).map((t) => cols.map((c) => (typeof t[c] === "number" ? fr(t[c]) : (t[c] ?? ""))).join(";"));
+  return "\ufeff" + [head.join(";"), ...rows].join("\r\n");
+}
+
+// ---------------------------------------------------------------------
 // Détail d'un backtest (avec actualisation automatique tant qu'il tourne)
 // ---------------------------------------------------------------------
 async function showDetail(box, id, onDeleted) {
@@ -135,8 +183,33 @@ async function showDetail(box, id, onDeleted) {
         stop compté en premier si stop et objectif sont touchés dans la même bougie, une position à la fois,
         spread déduit. Les performances passées ne garantissent pas les résultats futurs.</p>` : ""}
     <div class="row" style="margin-top:1rem">
+      ${b.status === "done" ? `
+        <button class="btn btn-sm" id="bt-copy">📋 Copier le résumé</button>
+        <button class="btn btn-sm" id="bt-txt">📥 Résumé (.txt)</button>
+        <button class="btn btn-sm" id="bt-csv">📥 Trades (.csv Excel)</button>
+        <button class="btn btn-sm" id="bt-json">📥 Résultat complet (.json)</button>` : ""}
+      <span class="spacer"></span>
       <button class="btn btn-danger btn-sm" id="bt-delete">Supprimer ce backtest</button></div>
+    ${b.status === "done" && (b.trades || []).length >= 500
+      ? '<p class="muted">Le fichier des trades contient les 500 derniers trades (les statistiques portent sur tous).</p>' : ""}
   </div>`;
+
+  if (b.status === "done") {
+    box.querySelector("#bt-copy").addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(summaryText(b));
+        toast("Résumé copié : colle-le dans ta discussion", "ok");
+      } catch {
+        download(`${slug(b)}.txt`, summaryText(b), "text/plain;charset=utf-8");
+      }
+    });
+    box.querySelector("#bt-txt").addEventListener("click", () =>
+      download(`${slug(b)}.txt`, summaryText(b), "text/plain;charset=utf-8"));
+    box.querySelector("#bt-csv").addEventListener("click", () =>
+      download(`${slug(b)}_trades.csv`, tradesCsv(b.trades), "text/csv;charset=utf-8"));
+    box.querySelector("#bt-json").addEventListener("click", () =>
+      download(`${slug(b)}.json`, JSON.stringify(b, null, 2), "application/json"));
+  }
 
   box.querySelector("#bt-delete").addEventListener("click", (e) => withBusy(e.currentTarget, async () => {
     if (!confirm("Supprimer ce backtest ?")) return;
