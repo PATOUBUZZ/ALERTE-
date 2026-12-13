@@ -55,7 +55,7 @@ export async function onRequestPost(context) {
     values ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, $11, $12, $13) returning id`, [
     strategy.id, admin.id, v.text(b.label, "Libellé", 80, { optional: true }),
     strategy.name, strategy.type, strategy.symbol, strategy.timeframe, JSON.stringify(params),
-    b.bars === undefined ? 5000 : v.int(b.bars, "Nombre de bougies", 300, 5000),
+    b.bars === undefined ? 5000 : v.int(b.bars, "Nombre de bougies", 300, 50000),
     b.spread === undefined ? 0 : Math.max(0, Number(b.spread) || 0),
     b.risk_percent === undefined ? 1 : v.positiveNumber(b.risk_percent, "Risque par trade"),
     b.initial_capital === undefined ? 10000 : v.positiveNumber(b.initial_capital, "Capital de départ"),

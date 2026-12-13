@@ -120,6 +120,7 @@ before(async () => {
     if not exists (select 1 from pg_roles where rolname = 'app_engine') then create role app_engine; end if;
   end $$;`);
   await pool.query(readFileSync(new URL("../../database/migrations/004_backtests.sql", import.meta.url), "utf8"));
+  await pool.query(readFileSync(new URL("../../database/migrations/005_backtests_long.sql", import.meta.url), "utf8"));
   resetJwksCache();
   env = {
     __sql: { query: async (t, p = []) => (await pool.query(t, p)).rows },
@@ -292,10 +293,11 @@ test("backtests : lancement, copie des réglages, droits, limite", async () => {
   assert.equal((await call(env, "POST", "/api/admin/backtests", { cookie: env.userCookie, body: { strategy_id: st.id } })).status, 403);
   assert.equal((await call(env, "POST", "/api/admin/backtests", { cookie: a, body: { strategy_id: st.id, split_ratio: 0.3 } })).status, 400);
   assert.equal((await call(env, "POST", "/api/admin/backtests", { cookie: a, body: { strategy_id: st.id, bars: 100 } })).status, 400);
+  assert.equal((await call(env, "POST", "/api/admin/backtests", { cookie: a, body: { strategy_id: st.id, bars: 60000 } })).status, 400);
 
   kv.delete("config_version");
   const res = await call(env, "POST", "/api/admin/backtests", { cookie: a, body: {
-    strategy_id: st.id, label: "EMA 9/21", params: { ma_fast: 9, ma_slow: 21 }, bars: 3000, spread: 0.0001, split_ratio: 0.7 } });
+    strategy_id: st.id, label: "EMA 9/21", params: { ma_fast: 9, ma_slow: 21 }, bars: 40000, spread: 0.0001, split_ratio: 0.7 } });
   assert.equal(res.status, 201);
   assert.ok(kv.get("config_version"), "le moteur doit être prévenu");
 

@@ -11,7 +11,7 @@ import { strategyFields } from "../../../../lib/strategies.js";
 export async function onRequestGet(context) {
   const { sql } = context.data;
   await requireAdmin(context, sql);
-  const strategies = await sql.query(`select st.*, s.symbol from strategies st
+  const strategies = await sql.query(`select st.*, s.symbol, s.market from strategies st
                                       join symbols s on s.id = st.symbol_id order by st.created_at desc`);
   return json({ strategies });
 }

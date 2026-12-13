@@ -69,6 +69,7 @@ function statCards(s) {
     ${card("Perte max. (drawdown)", `${num(s.max_drawdown_pct, 1)} %`, "var(--sell)")}
     ${card("Pertes consécutives max.", s.max_consecutive_losses ?? 0)}
     ${card("Durée moy. (bougies)", num(s.avg_bars_held, 1))}
+    ${s.exits_cross ? card("Sorties sur croisement", s.exits_cross) : ""}
   </div>`;
 }
 
@@ -89,7 +90,7 @@ function splitTable(st) {
 
 function tradesTable(trades) {
   if (!trades?.length) return '<div class="empty">Aucun trade sur la période.</div>';
-  const label = { tp: "Objectif", sl: "Stop", end: "Ouvert (fin)" };
+  const label = { tp: "Objectif", sl: "Stop", cross: "Croisement MA", end: "Ouvert (fin)" };
   const rows = trades.slice(-100).reverse().map((t) => `<tr>
     <td>${fmtDate(t.entry_time)}</td>
     <td><span class="badge ${t.direction}">${t.direction === "buy" ? "ACHAT" : "VENTE"}</span></td>
@@ -114,7 +115,7 @@ async function showDetail(box, id, onDeleted) {
   box.innerHTML = `<div class="card">
     <div class="row"><h2>${esc(b.label || b.strategy_name)}</h2><span class="spacer"></span>
       <span class="badge ${cls}">${label}</span></div>
-    <p class="muted">${esc(b.symbol)} · ${esc(b.timeframe)} · ${esc(b.type)} · ${b.bars} bougies demandées ·
+    <p class="muted">${esc(b.symbol)} · ${esc(b.timeframe)} · ${esc(b.type)} · ${b.bars} bougies demandées${s.bars ? ` (${s.bars} obtenues)` : ""} ·
       risque ${num(b.risk_percent)} % par trade · spread ${num(b.spread, 6)}
       ${s.period_start ? `<br>Période : ${fmtDate(s.period_start)} → ${fmtDate(s.period_end)}` : ""}</p>
     ${b.status === "error" ? `<p style="color:var(--sell)">${esc(b.error)}</p>` : ""}
@@ -168,7 +169,11 @@ export async function renderBacktests(el) {
           <div><label>Stratégie</label><select name="strategy_id">${strategies.map((s) =>
             `<option value="${s.id}">${esc(s.name)} — ${esc(s.symbol)} ${esc(s.timeframe)}</option>`).join("")}</select></div>
           <div><label>Libellé (facultatif)</label><input name="label" maxlength="80" placeholder="ex. EMA 9/21 au lieu de 20/50"></div>
-          <div><label>Nombre de bougies (300 à 5000)</label><input name="bars" type="number" min="300" max="5000" value="5000"></div>
+          <div><label>Durée testée</label><select name="duration">
+            <option value="60">2 mois</option><option value="91">3 mois</option><option value="182">6 mois</option>
+            <option value="365" selected>1 an</option><option value="730">2 ans</option><option value="0">Personnalisée</option></select></div>
+          <div><label>Nombre de bougies (300 à 50 000)</label><input name="bars" type="number" min="300" max="50000" value="5000">
+            <small class="muted" id="bt-cost"></small></div>
           <div><label>Spread (en prix, ex. 0.00012 = 1,2 pip EUR/USD)</label><input name="spread" type="number" step="any" min="0" value="0"></div>
           <div><label>Risque par trade (%)</label><input name="risk_percent" type="number" step="0.1" min="0.1" max="10" value="1"></div>
           <div><label>Capital de départ</label><input name="initial_capital" type="number" min="1" value="10000"></div>
@@ -216,7 +221,29 @@ export async function renderBacktests(el) {
     f("params").value = JSON.stringify({ ...(DEFAULT_PARAMS[s.type] || {}), ...(s.params || {}) }, null, 2);
   };
   fillParams();
-  f("strategy_id").addEventListener("change", fillParams);
+  f("strategy_id").addEventListener("change", () => { fillParams(); fillBars(); });
+
+  // Durée → nombre de bougies (Forex et indices fermés le week-end)
+  const TF_SECONDS = { "1min": 60, "5min": 300, "15min": 900, "30min": 1800, "1h": 3600, "4h": 14400, "1day": 86400 };
+  const showCost = () => {
+    const bars = Number(f("bars").value) || 0;
+    const credits = Math.max(1, Math.ceil(bars / 5000));
+    el.querySelector("#bt-cost").textContent =
+      `≈ ${credits} crédit(s) Twelve Data${credits > 8 ? ", plus de 1 min de téléchargement" : ""}`;
+  };
+  const fillBars = () => {
+    const days = Number(f("duration").value);
+    const s = strategies.find((x) => x.id === f("strategy_id").value);
+    if (days > 0 && s) {
+      const perDay = 86400 / (TF_SECONDS[s.timeframe] || 3600);
+      const ratio = s.market === "crypto" ? 1 : s.market === "index" ? (5 / 7) * (6.5 / 24) : 5 / 7;
+      f("bars").value = Math.min(50000, Math.max(300, Math.round(days * perDay * ratio)));
+    }
+    showCost();
+  };
+  f("duration").addEventListener("change", fillBars);
+  f("bars").addEventListener("input", () => { f("duration").value = "0"; showCost(); });
+  fillBars();
 
   form.addEventListener("submit", (e) => {
     e.preventDefault();

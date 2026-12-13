@@ -9,6 +9,8 @@ export const DEFAULT_PARAMS = {
     rsi_period: 14, rsi_buy_min: 50, rsi_buy_max: 70, rsi_sell_min: 30, rsi_sell_max: 50,
     atr_period: 14, atr_ma_period: 50, atr_min_ratio: 1.0,
     sl_atr_mult: 1.5, tp_atr_mult: 3.0, cooldown_bars: 5,
+    // Filtres anti-retournement (0 / false = désactivé)
+    adx_period: 14, adx_min: 0, min_ma_gap_atr: 0, slope_bars: 0, exit_on_cross: false,
   },
   divergence: {
     rsi_period: 14, pivot_left: 5, pivot_right: 3, min_bars_between: 5, max_bars_between: 60,
