@@ -11,6 +11,8 @@ export const DEFAULT_PARAMS = {
     sl_atr_mult: 1.5, tp_atr_mult: 3.0, cooldown_bars: 5,
     // Filtres anti-retournement (0 / false = désactivé)
     adx_period: 14, adx_min: 0, min_ma_gap_atr: 0, slope_bars: 0, exit_on_cross: false,
+    // Filtres horaires en UTC (listes vides = désactivé), ex. ["vendredi"], ["23:00-05:00"]
+    excluded_days: [], excluded_hours: [],
   },
   divergence: {
     rsi_period: 14, pivot_left: 5, pivot_right: 3, min_bars_between: 5, max_bars_between: 60,

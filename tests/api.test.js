@@ -318,6 +318,36 @@ test("backtests : lancement, copie des réglages, droits, limite", async () => {
   assert.equal((await call(env, "DELETE", `/api/admin/backtests/${res.body.id}`, { cookie: a })).status, 200);
 });
 
+test("filtres horaires : paramètres vérifiés à l'enregistrement", async () => {
+  const a = env.adminCookie;
+  const { body: { strategies } } = await call(env, "GET", "/api/admin/strategies", { cookie: a });
+  const st = strategies.find((x) => x.type === "confluence");
+  const bad = await call(env, "PATCH", `/api/admin/strategies/${st.id}`, { cookie: a,
+    body: { params: { ...st.params, excluded_hours: ["25:00-05:00"] } } });
+  assert.equal(bad.status, 400);
+  assert.equal((await call(env, "PATCH", `/api/admin/strategies/${st.id}`, { cookie: a,
+    body: { params: { ...st.params, excluded_days: ["jourférié"] } } })).status, 400);
+  const good = await call(env, "PATCH", `/api/admin/strategies/${st.id}`, { cookie: a,
+    body: { params: { ...st.params, excluded_days: ["vendredi", "samedi", "dimanche"], excluded_hours: ["23:00-05:00", "14:00-15:00"] } } });
+  assert.equal(good.status, 200);
+  assert.equal((await call(env, "POST", "/api/admin/backtests", { cookie: a,
+    body: { strategy_id: st.id, params: { excluded_hours: "23:00-05:00" } } })).status, 400);
+});
+
+test("plusieurs administrateurs (ADMIN_EMAILS et console)", async () => {
+  env.ADMIN_EMAILS = "boss@gmail.com, second@gmail.com,third@gmail.com";
+  const second = await call(env, "POST", "/api/auth/google", { body: { credential: await googleToken("second@gmail.com", "300") } });
+  const third = await call(env, "POST", "/api/auth/google", { body: { credential: await googleToken("Third@gmail.com", "400") } });
+  assert.equal(second.body.profile.role, "admin");
+  assert.equal(third.body.profile.role, "admin");
+  assert.equal((await call(env, "GET", "/api/admin/users", { cookie: cookieOf(third) })).status, 200);
+  const { rows: [n] } = await pool.query("select count(*)::int as n from profiles where role = 'admin'");
+  assert.equal(n.n, 3);
+  // un admin peut en rétrograder un autre depuis la console, mais pas lui-même
+  assert.equal((await call(env, "PATCH", `/api/admin/users/${third.body.profile.id}`, { cookie: cookieOf(second), body: { role: "user" } })).status, 200);
+  assert.equal((await call(env, "PATCH", `/api/admin/users/${second.body.profile.id}`, { cookie: cookieOf(second), body: { role: "user" } })).status, 400);
+});
+
 test("déconnexion", async () => {
   const res = await call(env, "POST", "/api/auth/logout", { cookie: env.userCookie });
   assert.match(res.cookie, /Max-Age=0/);

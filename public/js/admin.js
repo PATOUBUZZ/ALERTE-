@@ -26,7 +26,11 @@ async function renderDashboard(el) {
   const age = hb?.at ? (Date.now() - new Date(hb.at).getTime()) / 1000 : Infinity;
   const alive = age < 720;
 
-  const stat = (label, value) => `<div class="stat"><small>${label}</small><b>${value ?? 0}</b></div>`;
+  // tone : "ok" | "err" | "warn" | "" → couleur du liseré ; "err" seulement si la valeur est > 0
+  const stat = (label, value, tone = "") => {
+    const cls = tone === "err" && !value ? "" : tone;
+    return `<div class="stat ${cls}"><small>${label}</small><b>${value ?? 0}</b></div>`;
+  };
   el.innerHTML = `
     <div class="card">
       <div class="row"><h2>Moteur Python</h2><span class="spacer"></span>
@@ -42,14 +46,14 @@ async function renderDashboard(el) {
     </div>
     <div class="stats">
       ${stat("Utilisateurs", s.users_total)}
-      ${stat("Actifs", s.users_active)}
+      ${stat("Actifs", s.users_active, "ok")}
       ${stat("Accès stratégies", s.users_strategy)}
-      ${stat("Clés valides", s.keys_valid)}
-      ${stat("Clés en erreur", s.keys_invalid)}
+      ${stat("Clés valides", s.keys_valid, "ok")}
+      ${stat("Clés en erreur", s.keys_invalid, "err")}
       ${stat("Alertes actives", s.alerts_active)}
       ${stat("Stratégies actives", s.strategies_active)}
-      ${stat("Signaux 24 h", s.signals_24h)}
-      ${stat("Envois échoués 24 h", s.notif_failed_24h)}
+      ${stat("Signaux 24 h", s.signals_24h, "warn")}
+      ${stat("Envois échoués 24 h", s.notif_failed_24h, "err")}
     </div>`;
 }
 
@@ -62,7 +66,7 @@ async function renderUsers(el) {
   el.innerHTML = `
     <div class="card">
       <div class="row"><h2>Utilisateurs (${users.length})</h2><span class="spacer"></span>
-        <input id="u-search" placeholder="Rechercher un e-mail…" style="max-width:260px"></div>
+        <input id="u-search" type="search" placeholder="Rechercher un e-mail…" style="max-width:260px"></div>
       <p class="muted">« Stratégies » = l'utilisateur reçoit les signaux des stratégies intégrées.
         Sans cet accès, il ne peut que créer des alertes de prix.</p>
       <div class="table-wrap"><table id="u-table">
@@ -150,8 +154,10 @@ async function renderStrategies(el) {
           <div class="main"><div class="title">${esc(s.name)} ${s.is_active ? "" : '<span class="badge">inactive</span>'}</div>
             <div class="sub">${esc(s.symbol)} · ${esc(s.timeframe)} · ${esc(s.type)} ·
               dernier calcul ${fmtDate(s.last_run_at)} · dernier signal ${fmtDate(s.last_signal_at)}</div></div>
-          <button class="btn btn-sm" data-action="edit">Modifier</button>
-          <button class="btn btn-sm btn-danger" data-action="delete">✕</button>
+          <div class="actions">
+            <button class="btn btn-sm" type="button" data-action="edit">✎ Modifier</button>
+            <button class="btn btn-sm btn-danger btn-icon" type="button" data-action="delete" title="Supprimer" aria-label="Supprimer">✕</button>
+          </div>
         </div>`).join("") || '<div class="empty">Aucune stratégie.</div>'}</div>
     </div>`;
 
@@ -303,11 +309,11 @@ async function main() {
 
   setupTabs(document.querySelector(".tabs"), async (name) => {
     const panel = document.querySelector(`[data-panel="${name}"]`);
-    panel.innerHTML = '<div class="empty">Chargement…</div>';
+    panel.innerHTML = '<div class="loading">Chargement…</div>';
     try {
       await RENDERERS[name](panel);
     } catch (err) {
-      panel.innerHTML = `<div class="card">Erreur : ${esc(err.message)}</div>`;
+      panel.innerHTML = `<div class="card alert-err">⚠️ Erreur : ${esc(err.message)}</div>`;
     }
   });
 }

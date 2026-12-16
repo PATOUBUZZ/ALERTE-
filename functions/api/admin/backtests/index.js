@@ -12,6 +12,7 @@ import { one } from "../../../../lib/db.js";
 import { HttpError, json, readJson } from "../../../../lib/http.js";
 import { bumpConfigVersion } from "../../../../lib/kv.js";
 import { requireAdmin } from "../../../../lib/session.js";
+import { checkStrategyParams } from "../../../../lib/strategies.js";
 import * as v from "../../../../lib/validate.js";
 
 const LIST_COLUMNS = `id, strategy_id, label, strategy_name, type, symbol, timeframe, params, bars, spread,
@@ -38,7 +39,7 @@ export async function onRequestPost(context) {
     if (typeof b.params !== "object" || b.params === null || Array.isArray(b.params)) {
       throw new HttpError(400, "Paramètres JSON invalides");
     }
-    params = b.params;
+    params = checkStrategyParams(b.params);
   }
 
   // 3 backtests en attente maximum par administrateur (évite les doubles clics)

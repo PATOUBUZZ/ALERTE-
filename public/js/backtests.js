@@ -97,7 +97,8 @@ function tradesTable(trades) {
     <td class="num">${t.entry}</td><td class="num">${t.stop}</td><td class="num">${t.target}</td>
     <td>${label[t.result] || t.result}</td>
     <td class="num" style="color:${tone(t.r)}">${signed(t.r, 2, " R")}</td></tr>`).join("");
-  const title = trades.length > 100 ? `Trades (100 derniers sur ${trades.length})` : `Trades (${trades.length})`;
+  const title = trades.length > 100
+    ? `Trades (100 derniers affichés sur ${trades.length} — tous dans le fichier .csv)` : `Trades (${trades.length})`;
   return `<h3 style="margin-top:1rem">${title}</h3>
     <div class="table-wrap"><table><tr><th>Entrée</th><th>Sens</th><th>Prix</th><th>Stop</th><th>Objectif</th>
     <th>Sortie</th><th>Résultat</th></tr>${rows}</table></div>`;
@@ -190,8 +191,9 @@ async function showDetail(box, id, onDeleted) {
         <button class="btn btn-sm" id="bt-json">📥 Résultat complet (.json)</button>` : ""}
       <span class="spacer"></span>
       <button class="btn btn-danger btn-sm" id="bt-delete">Supprimer ce backtest</button></div>
-    ${b.status === "done" && (b.trades || []).length >= 500
-      ? '<p class="muted">Le fichier des trades contient les 500 derniers trades (les statistiques portent sur tous).</p>' : ""}
+    ${b.status === "done" && (b.trades || []).length < (s.trades || 0)
+      ? `<p class="muted">Ce backtest a été lancé avec une ancienne version (trades limités à ${(b.trades || []).length}).
+         Relance-le pour obtenir le fichier complet des ${s.trades} trades.</p>` : ""}
   </div>`;
 
   if (b.status === "done") {

@@ -26,15 +26,26 @@ export function toast(message, type = "") {
 
 /** Désactive un bouton pendant une action asynchrone et affiche les erreurs. */
 export async function withBusy(button, fn) {
-  const label = button?.textContent;
-  if (button) { button.disabled = true; button.textContent = "…"; }
+  const html = button?.innerHTML;
+  if (button) {
+    // Fige la largeur pour que le bouton ne « saute » pas pendant le chargement
+    button.style.minWidth = `${button.offsetWidth}px`;
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+    button.innerHTML = '<span class="spinner" aria-hidden="true"></span>';
+  }
   try {
     return await fn();
   } catch (err) {
     console.error(err);
     toast(err.message || String(err), "err");
   } finally {
-    if (button) { button.disabled = false; button.textContent = label; }
+    if (button) {
+      button.disabled = false;
+      button.removeAttribute("aria-busy");
+      button.innerHTML = html;
+      button.style.minWidth = "";
+    }
   }
 }
 
